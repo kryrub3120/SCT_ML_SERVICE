@@ -1,10 +1,8 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from typing import List
-import joblib
-import os
-from sklearn.dummy import DummyRegressor
 import numpy as np
+from model import SportPredictorMLP
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -24,41 +22,20 @@ class PredictionResponse(BaseModel):
 # Global model variable
 model = None
 
-def load_or_create_model():
-    """Load existing model or create a new dummy model"""
+def initialize_model():
+    """Initialize the SportPredictor MLP model"""
     global model
-    model_path = "model.pkl"
-    
-    if os.path.exists(model_path):
-        try:
-            model = joblib.load(model_path)
-            print(f"Loaded existing model from {model_path}")
-        except Exception as e:
-            print(f"Error loading model: {e}")
-            create_dummy_model()
-    else:
-        create_dummy_model()
-
-def create_dummy_model():
-    """Create and save a dummy regression model"""
-    global model
-    
-    # Create dummy regressor
-    model = DummyRegressor(strategy="mean")
-    
-    # Fit with some dummy data (required for DummyRegressor)
-    X_dummy = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
-    y_dummy = np.array([10, 20, 30])
-    model.fit(X_dummy, y_dummy)
-    
-    # Save the model
-    joblib.dump(model, "model.pkl")
-    print("Created and saved new dummy model")
+    try:
+        model = SportPredictorMLP()
+        print("SportPredictor MLP model initialized successfully")
+    except Exception as e:
+        print(f"Error initializing model: {e}")
+        raise e
 
 # Initialize model on startup
 @app.on_event("startup")
 async def startup_event():
-    load_or_create_model()
+    initialize_model()
 
 @app.get("/")
 async def root():
@@ -77,10 +54,10 @@ async def health():
 @app.post("/predict", response_model=PredictionResponse)
 async def predict(data: InputData):
     """
-    Make predictions using the loaded ML model
+    Make predictions using the SportPredictor MLP model
     
     Args:
-        data: InputData containing features list
+        data: InputData containing features list (14 features expected)
         
     Returns:
         PredictionResponse with prediction value
@@ -89,13 +66,17 @@ async def predict(data: InputData):
         if model is None:
             raise HTTPException(status_code=500, detail="Model not loaded")
         
-        # Convert features to numpy array and reshape for prediction
-        features_array = np.array(data.features).reshape(1, -1)
+        # Validate input features count
+        if len(data.features) != 14:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Expected 14 features, got {len(data.features)}"
+            )
         
-        # Make prediction
-        prediction = model.predict(features_array)[0]
+        # Make prediction using SportPredictorMLP
+        prediction = model.predict(data.features)
         
-        return PredictionResponse(prediction=float(prediction))
+        return PredictionResponse(prediction=prediction)
         
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid input data: {str(e)}")
@@ -108,11 +89,7 @@ async def model_info():
     if model is None:
         raise HTTPException(status_code=500, detail="Model not loaded")
     
-    return {
-        "model_type": type(model).__name__,
-        "model_strategy": getattr(model, 'strategy', 'N/A'),
-        "is_fitted": hasattr(model, 'constant_') or hasattr(model, 'classes_')
-    }
+    return model.get_model_info()
 
 if __name__ == "__main__":
     import uvicorn
